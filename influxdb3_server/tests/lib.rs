@@ -143,7 +143,8 @@ async fn test_deduplicate_rows_in_write_buffer_both_memory_and_parquet() {
         .do_writes(
             "foo",
             [
-                TestWrite::lp("bar value=false", 1),
+                // Include a second table so deduplication also runs with a nonzero table ID.
+                TestWrite::lp("bar value=false\nbaz value=1i", 1),
                 TestWrite::lp("bar value=false", 2),
                 TestWrite::lp("bar value=false", 3),
             ],
@@ -170,7 +171,7 @@ async fn test_deduplicate_rows_in_write_buffer_both_memory_and_parquet() {
     // by chunks in both memory buffer and persisted parquet; this also flips the `value` to `true`
     // to show that the most recent written line appears in the query result:
     service
-        .do_writes("foo", [TestWrite::lp("bar value=true", 1)])
+        .do_writes("foo", [TestWrite::lp("bar value=true\nbaz value=2i", 1)])
         .await;
 
     let batches = service.query_sql("foo", "select * from bar").await;
@@ -183,6 +184,23 @@ async fn test_deduplicate_rows_in_write_buffer_both_memory_and_parquet() {
             "| 1970-01-01T00:00:02 | false |",
             "| 1970-01-01T00:00:03 | false |",
             "+---------------------+-------+",
+        ],
+        &batches
+    );
+
+    let batches = service
+        .query_sql(
+            "foo",
+            "select count(*) as points, sum(value) as total from baz",
+        )
+        .await;
+    assert_batches_sorted_eq!(
+        [
+            "+--------+-------+",
+            "| points | total |",
+            "+--------+-------+",
+            "| 1      | 2     |",
+            "+--------+-------+",
         ],
         &batches
     );

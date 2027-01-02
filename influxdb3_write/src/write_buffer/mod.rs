@@ -56,7 +56,6 @@ use object_store::{ObjectMeta, ObjectStore, path::Path as ObjPath};
 use observability_deps::tracing::{debug, info, trace, warn};
 use parquet_file::storage::DataSourceExecInput;
 use queryable_buffer::QueryableBufferArgs;
-use schema::Schema;
 use std::{
     borrow::Borrow,
     num::{NonZeroU64, NonZeroUsize},
@@ -651,7 +650,7 @@ impl WriteBufferImpl {
         for (chunk_order, parquet_file) in (chunks.len() as i64..).zip(parquet_files.iter()) {
             let parquet_chunk = parquet_chunk_from_file(
                 parquet_file,
-                &table_def.schema,
+                &table_def,
                 self.persister.object_store_url().clone(),
                 self.persister.object_store(),
                 chunk_order,
@@ -707,19 +706,26 @@ pub fn cache_parquet_files<T: AsRef<ParquetFile>>(
     }
 }
 
+// Deduplication groups buffered and persisted chunks by partition ID.
+fn query_partition_id(table_id: TableId, chunk_time: i64) -> PartitionHashId {
+    PartitionHashId::new(
+        data_types::TableId::new(table_id.get() as i64),
+        &data_types::PartitionKey::from(chunk_time.to_string()),
+    )
+}
+
 pub fn parquet_chunk_from_file(
     parquet_file: &ParquetFile,
-    table_schema: &Schema,
+    table_def: &TableDefinition,
     object_store_url: ObjectStoreUrl,
     object_store: Arc<dyn ObjectStore>,
     chunk_order: i64,
 ) -> ParquetChunk {
-    let partition_key = data_types::PartitionKey::from(parquet_file.chunk_time.to_string());
-    let partition_id = PartitionHashId::new(data_types::TableId::new(0), &partition_key);
+    let partition_id = query_partition_id(table_def.table_id, parquet_file.chunk_time);
 
     let chunk_stats = create_chunk_statistics(
         Some(parquet_file.row_count as usize),
-        table_schema,
+        &table_def.schema,
         Some(parquet_file.timestamp_min_max()),
         &NoColumnRanges,
     );
@@ -739,7 +745,7 @@ pub fn parquet_chunk_from_file(
     };
 
     ParquetChunk {
-        schema: table_schema.clone(),
+        schema: table_def.schema.clone(),
         stats: Arc::new(chunk_stats),
         partition_id,
         sort_key: None,

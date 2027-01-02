@@ -164,10 +164,7 @@ impl QueryableBuffer {
 
         let mut chunks: Vec<Arc<dyn QueryChunk>> = Vec::with_capacity(partitioned.len());
         for (gen_time, buffered) in partitioned {
-            let partition_id = PartitionHashId::new(
-                data_types::TableId::new(table_def.table_id.get() as i64),
-                &PartitionKey::from(gen_time.to_string()),
-            );
+            let partition_id = super::query_partition_id(table_def.table_id, gen_time);
             // Snapshotting (frozen, pre-persist) batches rank strictly below
             // live batches: an overwrite arriving while a snapshot's parquet
             // files are being written lands in a live chunk and must win
